@@ -580,27 +580,30 @@
     const legalMoves = filterLegalMovesForMods(chess, modState, rawMoves);
     if (legalMoves.length === 0) return null;
 
-    // 1. Instant KOTH win check
+    // 1. Instant KOTH win check (only spot automatically above 750 ELO)
     if (modState.mods.koth) {
       const kothWin = legalMoves.find((m) => m.piece === 'k' && HILL_SQUARES.includes(m.to));
-      if (kothWin && elo >= 500) return kothWin;
+      if (kothWin && (elo >= 750 || Math.random() < 0.4)) return kothWin;
     }
 
-    // 2. Low ELO (< 500): mostly random
-    if (elo <= 400) {
-      const caps = legalMoves.filter((m) => m.captured);
-      if (caps.length > 0 && Math.random() < 0.25) {
-        return caps[Math.floor(Math.random() * caps.length)];
-      }
+    // 2. Casual & beginner slip chance so anyone can win
+    if (elo <= 500 && Math.random() < 0.55) {
+      return legalMoves[Math.floor(Math.random() * legalMoves.length)];
+    }
+    if (elo <= 850 && Math.random() < 0.25) {
+      return legalMoves[Math.floor(Math.random() * legalMoves.length)];
+    }
+    if (elo <= 1150 && Math.random() < 0.12) {
       return legalMoves[Math.floor(Math.random() * legalMoves.length)];
     }
 
-    const depth = elo >= 1800 ? 2 : 1;
+    const depth = elo >= 2000 ? 2 : 1;
     let noise = 0;
-    if (elo <= 700) noise = 220;
-    else if (elo <= 1000) noise = 120;
-    else if (elo <= 1400) noise = 55;
-    else if (elo <= 1800) noise = 25;
+    if (elo <= 500) noise = 360;
+    else if (elo <= 850) noise = 220;
+    else if (elo <= 1200) noise = 140;
+    else if (elo <= 1600) noise = 80;
+    else if (elo <= 2000) noise = 35;
 
     const scored = [];
     for (let i = 0; i < legalMoves.length; i++) {
@@ -665,9 +668,10 @@
       }
     }
 
-    // 2. Perks in hand (bot uses 1 perk if useful and probability passes based on ELO)
+    // 2. Perks in hand (scaled gently by ELO so lower bots don't overwhelm casual players)
     const hand = modState.hands[botColor] || [];
-    if (hand.length > 0 && !modState.perkUsedThisTurn && Math.random() < (elo >= 1200 ? 0.75 : 0.45)) {
+    const perkProb = elo <= 850 ? 0.25 : elo <= 1300 ? 0.4 : 0.65;
+    if (hand.length > 0 && !modState.perkUsedThisTurn && Math.random() < perkProb) {
       for (let i = 0; i < hand.length; i++) {
         const pid = hand[i];
         if (pid === 'sniper') {

@@ -1241,18 +1241,24 @@
       // Sort by best score first
       candidates.sort((a, b) => b.scoreCp - a.scoreCp);
 
-      if (elo <= 350 && candidates.length > 1 && Math.random() < 0.28) {
+      // Generous blunder / casual-slip chance at beginner & casual ratings
+      let randomChance = 0;
+      if (elo <= 450) randomChance = 0.45;
+      else if (elo <= 750) randomChance = 0.22;
+      else if (elo <= 1050) randomChance = 0.12;
+
+      if (randomChance > 0 && candidates.length > 1 && Math.random() < randomChance) {
         const randPick = candidates[Math.floor(Math.random() * candidates.length)];
         return parseUciMove(randPick.move);
       }
 
-      let noiseCp = 25;
-      if (elo <= 350) noiseCp = 360;
-      else if (elo <= 550) noiseCp = 230;
-      else if (elo <= 750) noiseCp = 145;
-      else if (elo <= 950) noiseCp = 85;
-      else if (elo <= 1150) noiseCp = 48;
-      else noiseCp = 22;
+      let noiseCp = 35;
+      if (elo <= 450) noiseCp = 450;
+      else if (elo <= 650) noiseCp = 300;
+      else if (elo <= 850) noiseCp = 200;
+      else if (elo <= 1050) noiseCp = 125;
+      else if (elo <= 1200) noiseCp = 70;
+      else noiseCp = 35;
 
       const noisy = candidates.map((c) => ({
         move: c.move,
@@ -1291,11 +1297,12 @@
               phase = 'searching';
               send(`position fen ${fen}`);
               if (isLowElo) {
-                const cap = timeBudgetCapMs ? Math.min(350, timeBudgetCapMs) : 350;
-                send(`go depth 5 movetime ${cap}`);
+                const cap = timeBudgetCapMs ? Math.min(300, timeBudgetCapMs) : 300;
+                const d = elo <= 750 ? 2 : elo <= 1150 ? 3 : 4;
+                send(`go depth ${d} movetime ${cap}`);
               } else {
                 const t = Math.max(0, Math.min(1, (elo - uciEloMin) / Math.max(1, 3200 - uciEloMin)));
-                const baseMoveTime = elo >= 3200 ? 1800 : Math.round(500 + t * 1050);
+                const baseMoveTime = elo >= 3200 ? 1800 : Math.round(300 + t * 1150);
                 const moveTime = timeBudgetCapMs ? Math.min(baseMoveTime, timeBudgetCapMs) : baseMoveTime;
                 send(`go movetime ${Math.max(120, moveTime)}`);
               }
@@ -1336,13 +1343,14 @@
         if (isLowElo) {
           send('setoption name UCI_LimitStrength value false');
           send('setoption name Skill Level value 0');
-          send('setoption name MultiPV value 12');
+          send('setoption name MultiPV value 16');
         } else if (elo >= 3200) {
           send('setoption name MultiPV value 1');
           send('setoption name UCI_LimitStrength value false');
           send('setoption name Skill Level value 20');
         } else {
-          const clampedElo = Math.min(uciEloMax, Math.max(uciEloMin, elo));
+          const adjusted = elo <= 1700 ? Math.max(uciEloMin, elo - 100) : elo;
+          const clampedElo = Math.min(uciEloMax, Math.max(uciEloMin, adjusted));
           send('setoption name MultiPV value 1');
           send('setoption name UCI_LimitStrength value true');
           send(`setoption name UCI_Elo value ${clampedElo}`);
