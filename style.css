@@ -401,6 +401,7 @@ html, body {
 
 .promotion-card,
 .gameover-card {
+  position: relative;
   background: var(--bg-panel);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg);
@@ -409,6 +410,12 @@ html, body {
   box-shadow: 0 20px 40px rgba(0, 0, 0, 0.5);
   max-width: 320px;
   width: 100%;
+}
+
+.gameover-close-btn {
+  position: absolute;
+  top: 12px;
+  right: 12px;
 }
 
 .promotion-title {

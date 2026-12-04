@@ -229,6 +229,7 @@ const els = {
   gameOverTitle: document.getElementById('gameOverTitle'),
   gameOverSubtitle: document.getElementById('gameOverSubtitle'),
   gameOverReplica: document.getElementById('gameOverReplica'),
+  closeGameOverBtn: document.getElementById('closeGameOverBtn'),
   rematchBtn: document.getElementById('rematchBtn'),
   newSetupBtn: document.getElementById('newSetupBtn'),
 
@@ -522,6 +523,10 @@ function bindEvents() {
   els.newSetupBtn.addEventListener('click', () => {
     els.gameOverOverlay.classList.add('hidden');
     els.setupModal.classList.remove('hidden');
+  });
+
+  els.closeGameOverBtn.addEventListener('click', () => {
+    els.gameOverOverlay.classList.add('hidden');
   });
 }
 
