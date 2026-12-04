@@ -188,7 +188,15 @@ const state = {
   everConnected: false,
   gameId: null,
   joinHelloTimer: null,
-  joinTimeoutId: null
+  joinTimeoutId: null,
+
+  // Perks & Mods state (see mods.js)
+  modsLobbyEnabled: false,
+  modsLobbySelection: window.ChessMods ? window.ChessMods.createDefaultModsSelection() : {},
+  modsConfigSnapshot: null,
+  modState: null,
+  moveLog: [],
+  activePerkTargeting: null
 };
 
 // DOM Elements
@@ -212,6 +220,7 @@ const els = {
   modeTag: document.getElementById('modeTag'),
   timerTag: document.getElementById('timerTag'),
   engineTag: document.getElementById('engineTag'),
+  modsTag: document.getElementById('modsTag'),
   movesList: document.getElementById('movesList'),
 
   roomBanner: document.getElementById('roomBanner'),
@@ -276,6 +285,21 @@ const els = {
   customBotCardElo: document.getElementById('customBotCardElo'),
   botEloSlider: document.getElementById('botEloSlider'),
   botEloLabel: document.getElementById('botEloLabel'),
+  perksModsToggle: document.getElementById('perksModsToggle'),
+  modsPickerSection: document.getElementById('modsPickerSection'),
+  modsGrid: document.getElementById('modsGrid'),
+  toggleAllModsBtn: document.getElementById('toggleAllModsBtn'),
+  perkTargetBanner: document.getElementById('perkTargetBanner'),
+  perkTargetText: document.getElementById('perkTargetText'),
+  cancelPerkTargetBtn: document.getElementById('cancelPerkTargetBtn'),
+  perkDraftOverlay: document.getElementById('perkDraftOverlay'),
+  perkDraftTitle: document.getElementById('perkDraftTitle'),
+  perkChoicesGrid: document.getElementById('perkChoicesGrid'),
+  perksBar: document.getElementById('perksBar'),
+  perksTurnHint: document.getElementById('perksTurnHint'),
+  perkHandSlots: document.getElementById('perkHandSlots'),
+  shockwaveBtn: document.getElementById('shockwaveBtn'),
+  shockwaveCount: document.getElementById('shockwaveCount'),
   setupErrorMsg: document.getElementById('setupErrorMsg'),
   startActionBtn: document.getElementById('startActionBtn')
 };
@@ -288,6 +312,7 @@ const NET_RELAY_ONLY = NET_URL_PARAMS.get('relayonly') === '1';
 // Initialize App
 function init() {
   bindEvents();
+  renderModsLobby();
   selectBotProfile(state.selectedBotId);
   checkUrlRoomInvite();
   renderBoard();
@@ -489,33 +514,43 @@ function bindEvents() {
       const newMyColor = state.myColor === 'w' ? 'b' : 'w';
       const rematchId = newGameId();
       state.gameId = rematchId;
+      const modsCfg = buildModsConfigSnapshot();
+      state.modsConfigSnapshot = modsCfg;
       startNewBoardSession({
         myColor: newMyColor,
         minutes: state.timeMinutes,
-        increment: state.timeIncrement
+        increment: state.timeIncrement,
+        modsConfig: modsCfg
       });
       sendPeerData({
         type: 'rematch',
         gameId: rematchId,
         hostColor: newMyColor,
         minutes: state.timeMinutes,
-        increment: state.timeIncrement
+        increment: state.timeIncrement,
+        modsConfig: modsCfg
       });
     } else if (isBotMode()) {
       const newMyColor = state.myColor === 'w' ? 'b' : 'w';
+      const modsCfg = buildModsConfigSnapshot();
+      state.modsConfigSnapshot = modsCfg;
       startNewBoardSession({
         myColor: newMyColor,
         minutes: state.timeMinutes,
-        increment: state.timeIncrement
+        increment: state.timeIncrement,
+        modsConfig: modsCfg
       });
       if (state.chess.turn() !== state.myColor) {
         scheduleBotMove();
       }
     } else {
+      const modsCfg = buildModsConfigSnapshot();
+      state.modsConfigSnapshot = modsCfg;
       startNewBoardSession({
         myColor: 'w',
         minutes: state.timeMinutes,
-        increment: state.timeIncrement
+        increment: state.timeIncrement,
+        modsConfig: modsCfg
       });
     }
   });
@@ -527,6 +562,29 @@ function bindEvents() {
 
   els.closeGameOverBtn.addEventListener('click', () => {
     els.gameOverOverlay.classList.add('hidden');
+  });
+
+  // Perks & Mods Lobby Controls
+  els.perksModsToggle.addEventListener('change', () => {
+    state.modsLobbyEnabled = els.perksModsToggle.checked;
+    els.modsPickerSection.classList.toggle('hidden', !state.modsLobbyEnabled);
+  });
+
+  els.toggleAllModsBtn.addEventListener('click', () => {
+    if (!window.ChessMods) return;
+    const allSelected = window.ChessMods.GLOBAL_MODS.every((m) => state.modsLobbySelection[m.id]);
+    window.ChessMods.GLOBAL_MODS.forEach((m) => {
+      state.modsLobbySelection[m.id] = !allSelected;
+    });
+    renderModsLobby();
+  });
+
+  els.cancelPerkTargetBtn.addEventListener('click', () => {
+    cancelPerkTargeting();
+  });
+
+  els.shockwaveBtn.addEventListener('click', () => {
+    activateKingShockwave(true);
   });
 }
 
@@ -593,17 +651,22 @@ function handleStartAction() {
     cleanupPeer();
     state.mode = 'local';
     state.autoFlipLocal = els.autoFlipCheckbox.checked;
+    const modsCfg = buildModsConfigSnapshot();
+    state.modsConfigSnapshot = modsCfg;
     els.roomBanner.classList.add('hidden');
     els.connectionPill.classList.add('hidden');
     els.setupModal.classList.add('hidden');
     startNewBoardSession({
       myColor: 'w',
       minutes: state.timeMinutes,
-      increment: state.timeIncrement
+      increment: state.timeIncrement,
+      modsConfig: modsCfg
     });
   } else if (state.setupTab === 'bot') {
     cleanupPeer();
     state.mode = 'bot';
+    const modsCfg = buildModsConfigSnapshot();
+    state.modsConfigSnapshot = modsCfg;
     let playerColor = state.hostColorPref;
     if (playerColor === 'random') {
       playerColor = Math.random() < 0.5 ? 'w' : 'b';
@@ -614,12 +677,14 @@ function handleStartAction() {
     startNewBoardSession({
       myColor: playerColor,
       minutes: state.timeMinutes,
-      increment: state.timeIncrement
+      increment: state.timeIncrement,
+      modsConfig: modsCfg
     });
     if (state.chess.turn() !== state.myColor) {
       scheduleBotMove();
     }
   } else if (state.setupTab === 'online-host') {
+    state.modsConfigSnapshot = buildModsConfigSnapshot();
     initHostRoom();
   } else if (state.setupTab === 'online-join') {
     const code = extractRoomCode(els.joinCodeInput.value);
@@ -728,7 +793,8 @@ async function initHostRoom() {
     myColor: hostColor,
     minutes: state.timeMinutes,
     increment: state.timeIncrement,
-    waitingForPeer: true
+    waitingForPeer: true,
+    modsConfig: state.modsConfigSnapshot
   });
   updateRoomHint();
 }
@@ -777,7 +843,10 @@ function hostSendInitGame() {
     guestColor: state.myColor === 'w' ? 'b' : 'w',
     minutes: state.timeMinutes,
     increment: state.timeIncrement,
+    modsConfig: state.modsConfigSnapshot,
     pgn: state.chess.history().length ? state.chess.pgn() : '',
+    fen: isModsEnabled() ? state.chess.fen() : '',
+    modSnapshot: isModsEnabled() ? serializeModSnapshot() : null,
     clocks: state.clocks,
     over: !state.gameActive && !!state.gameOverReason
   });
@@ -867,13 +936,21 @@ function handlePeerMessage(data) {
         state.timeMinutes = data.minutes;
         state.timeIncrement = data.increment;
         state.unlimitedTime = data.minutes === 0;
+        state.modsConfigSnapshot = data.modsConfig || null;
         startNewBoardSession({
           myColor: data.guestColor,
           minutes: data.minutes,
           increment: data.increment,
-          waitingForPeer: false
+          waitingForPeer: false,
+          modsConfig: data.modsConfig
         });
-        if (data.pgn) loadGameFromPgn(data.pgn, data.clocks);
+        if (data.modSnapshot) {
+          applyModSnapshot(data.fen, data.modSnapshot, data.clocks);
+        } else if (data.pgn) {
+          loadGameFromPgn(data.pgn, data.clocks);
+        }
+      } else if (data.modSnapshot) {
+        applyModSnapshot(data.fen, data.modSnapshot, data.clocks);
       } else if (data.pgn) {
         // Reconnect: adopt host's position if it is ahead of ours
         const tmp = new Chess();
@@ -895,6 +972,21 @@ function handlePeerMessage(data) {
 
     case 'move': {
       if (!sameGame || !state.gameId) break;
+      if (isModsEnabled()) {
+        const expectedPly = state.moveLog.length + 1;
+        const ply = typeof data.ply === 'number' ? data.ply : expectedPly;
+        if (ply <= state.moveLog.length) break;
+        if (ply > expectedPly) {
+          sendPeerData({ type: 'sync-request' });
+          break;
+        }
+        applyMoveOnBoard(data.from, data.to, data.promotion, false);
+        if (data.clocks && !state.unlimitedTime) {
+          state.clocks = { w: data.clocks.w, b: data.clocks.b };
+          renderClocks();
+        }
+        break;
+      }
       const len = state.chess.history().length;
       const ply = typeof data.ply === 'number' ? data.ply : len + 1;
       if (ply <= len) break; // duplicate / already applied
@@ -910,14 +1002,47 @@ function handlePeerMessage(data) {
       break;
     }
 
+    case 'mod-shockwave': {
+      if (!sameGame || !isModsEnabled()) break;
+      activateKingShockwave(false, data.color);
+      break;
+    }
+
+    case 'mod-perk-draft': {
+      if (!sameGame || !isModsEnabled() || !state.modState) break;
+      const hand = state.modState.hands[data.color];
+      if (hand && hand.length < 2 && data.perkId) {
+        hand.push(data.perkId);
+        renderPerksBar();
+      }
+      break;
+    }
+
+    case 'mod-perk-use': {
+      if (!sameGame || !isModsEnabled()) break;
+      executePerkEffect(data.color, data.perkId, data.payload || {}, false);
+      break;
+    }
+
     case 'sync-request': {
       if (!sameGame || !state.gameId) break;
-      sendPeerData({ type: 'sync', pgn: state.chess.pgn(), clocks: state.clocks });
+      sendPeerData({
+        type: 'sync',
+        pgn: state.chess.pgn(),
+        fen: isModsEnabled() ? state.chess.fen() : '',
+        modSnapshot: isModsEnabled() ? serializeModSnapshot() : null,
+        clocks: state.clocks
+      });
       break;
     }
 
     case 'sync': {
-      if (!sameGame || !state.gameId || !data.pgn) break;
+      if (!sameGame || !state.gameId) break;
+      if (data.modSnapshot) {
+        applyModSnapshot(data.fen, data.modSnapshot, data.clocks);
+        break;
+      }
+      if (!data.pgn) break;
       const tmp = new Chess();
       if (tmp.load_pgn(data.pgn) && tmp.history().length > state.chess.history().length) {
         loadGameFromPgn(data.pgn, data.clocks);
@@ -955,11 +1080,13 @@ function handlePeerMessage(data) {
       if (data.gameId && data.gameId === state.gameId) break; // already in this rematch
       const myNewColor = data.hostColor === 'w' ? 'b' : 'w';
       state.gameId = data.gameId || newGameId();
+      if (data.modsConfig) state.modsConfigSnapshot = data.modsConfig;
       startNewBoardSession({
         myColor: myNewColor,
         minutes: data.minutes,
         increment: data.increment,
-        waitingForPeer: false
+        waitingForPeer: false,
+        modsConfig: data.modsConfig || state.modsConfigSnapshot
       });
       break;
     }
@@ -1055,7 +1182,7 @@ function getActiveBotInfo() {
 // ==========================================
 // Game Session & Clocks
 // ==========================================
-function startNewBoardSession({ myColor = 'w', minutes = 10, increment = 0, waitingForPeer = false }) {
+function startNewBoardSession({ myColor = 'w', minutes = 10, increment = 0, waitingForPeer = false, modsConfig = null }) {
   stopClock();
   state.botSessionId++;
   state.botThinking = false;
@@ -1063,6 +1190,21 @@ function startNewBoardSession({ myColor = 'w', minutes = 10, increment = 0, wait
     window.StockfishEngine.newGame();
   }
   state.chess.reset();
+  state.moveLog = [];
+  state.activePerkTargeting = null;
+  els.perkTargetBanner.classList.add('hidden');
+  els.perkDraftOverlay.classList.add('hidden');
+
+  if (window.ChessMods) {
+    const cfg = modsConfig || { enabled: false, mods: window.ChessMods.createDefaultModsSelection() };
+    state.modState = window.ChessMods.createInitialMatchState(cfg);
+    if (cfg.enabled && cfg.startFen) {
+      state.chess.load(cfg.startFen);
+    }
+  } else {
+    state.modState = null;
+  }
+
   state.myColor = myColor;
   state.flipped = myColor === 'b';
   state.timeMinutes = minutes;
@@ -1186,30 +1328,58 @@ function renderBoard() {
 
   const inCheck = state.chess.in_check();
   const turn = state.chess.turn();
+  const modsOn = isModsEnabled();
+  const fogViewer = (isOnlineMode() || isBotMode()) ? state.myColor : turn;
+  const visibleSet = (modsOn && state.modState.mods.fog && window.ChessMods)
+    ? window.ChessMods.computeVisibleSquares(state.chess, fogViewer)
+    : null;
+  const targetSet = state.activePerkTargeting
+    ? new Set(state.activePerkTargeting.validTargets)
+    : null;
 
   rowOrder.forEach((rIdx, visualRow) => {
     colOrder.forEach((cIdx, visualCol) => {
       const sqName = files[cIdx] + ranks[rIdx];
       const isLight = (rIdx + cIdx) % 2 === 0;
       const piece = boardData[rIdx][cIdx];
+      const isFogged = visibleSet ? !visibleSet.has(sqName) : false;
 
       const sqEl = document.createElement('div');
       sqEl.className = `square ${isLight ? 'light' : 'dark'}`;
       sqEl.dataset.square = sqName;
 
+      if (modsOn && state.modState.mods.koth && window.ChessMods.HILL_SQUARES.includes(sqName)) {
+        sqEl.classList.add('hill-square');
+      }
+
+      if (modsOn && state.modState.mods.portals && state.modState.portals.includes(sqName)) {
+        sqEl.classList.add('portal-square');
+      }
+
       // Last move highlight
-      if (state.lastMove && (state.lastMove.from === sqName || state.lastMove.to === sqName)) {
+      if (!isFogged && state.lastMove && (state.lastMove.from === sqName || state.lastMove.to === sqName)) {
         sqEl.classList.add('last-move');
       }
 
       // Selected square
-      if (state.selectedSquare === sqName) {
+      if (state.selectedSquare === sqName || (state.activePerkTargeting && state.activePerkTargeting.firstSq === sqName)) {
         sqEl.classList.add('selected');
       }
 
       // King in check highlight
-      if (inCheck && piece && piece.type === 'k' && piece.color === turn) {
+      if (!isFogged && inCheck && piece && piece.type === 'k' && piece.color === turn) {
         sqEl.classList.add('in-check');
+      }
+
+      // Shield / Freeze indicators
+      if (!isFogged && modsOn) {
+        if (state.modState.shields[sqName]) {
+          sqEl.classList.add('shielded');
+          sqEl.insertAdjacentHTML('beforeend', '<span class="sq-status-badge">🛡️</span>');
+        } else if (state.modState.freezes[sqName]) {
+          sqEl.classList.add('frozen');
+          sqEl.insertAdjacentHTML('beforeend', '<span class="sq-status-badge">❄️</span>');
+        }
       }
 
       // Coordinates on outer edges
@@ -1226,18 +1396,26 @@ function renderBoard() {
         sqEl.appendChild(fileSpan);
       }
 
-      // Piece SVG
-      if (piece) {
+      // Piece SVG (hidden under fog)
+      if (piece && !isFogged) {
         const svgKey = piece.color + piece.type.toUpperCase();
         sqEl.insertAdjacentHTML('beforeend', PIECE_SVGS[svgKey] || '');
       }
 
       // Legal move indicator
-      const legalMove = state.legalMoves.find((m) => m.to === sqName);
+      const legalMove = !isFogged ? state.legalMoves.find((m) => m.to === sqName) : null;
       if (legalMove) {
         const ind = document.createElement('div');
         ind.className = piece || legalMove.flags.includes('e') ? 'capture-ring' : 'move-dot';
         sqEl.appendChild(ind);
+      }
+
+      if (targetSet && targetSet.has(sqName)) {
+        sqEl.classList.add('perk-target');
+      }
+
+      if (isFogged) {
+        sqEl.classList.add('fog-hidden');
       }
 
       // Pointer / Touch interaction
@@ -1253,6 +1431,7 @@ function renderBoard() {
 
 function canPlayerMoveNow() {
   if (!state.gameActive) return false;
+  if (isModsEnabled() && state.modState.pendingDraftFor) return false;
   if (isOnlineMode()) {
     return state.connected && state.chess.turn() === state.myColor;
   }
@@ -1264,6 +1443,11 @@ function canPlayerMoveNow() {
 
 function handleSquareClick(sqName) {
   if (!canPlayerMoveNow()) return;
+
+  if (state.activePerkTargeting) {
+    handlePerkTargetClick(sqName);
+    return;
+  }
 
   // Check if clicked square is a legal destination for the currently selected piece
   const targetMove = state.legalMoves.find((m) => m.to === sqName);
@@ -1287,7 +1471,10 @@ function handleSquareClick(sqName) {
       state.legalMoves = [];
     } else {
       state.selectedSquare = sqName;
-      state.legalMoves = state.chess.moves({ square: sqName, verbose: true });
+      const rawMoves = state.chess.moves({ square: sqName, verbose: true });
+      state.legalMoves = isModsEnabled()
+        ? window.ChessMods.filterLegalMovesForMods(state.chess, state.modState, rawMoves)
+        : rawMoves;
     }
     renderBoard();
   } else {
@@ -1323,19 +1510,101 @@ function applyMoveOnBoard(from, to, promotion = 'q', isLocalAction = true) {
   const moveObj = state.chess.move({ from, to, promotion });
   if (!moveObj) return;
 
+  const modsOn = isModsEnabled();
+  if (modsOn) {
+    state.moveLog.push({ color: moveCasterTurn, san: moveObj.san });
+  }
+
   // Apply increment after move if clock is running
-  if (!state.unlimitedTime && state.chess.history().length > 1) {
+  const plyNum = modsOn ? state.moveLog.length : state.chess.history().length;
+  if (!state.unlimitedTime && plyNum > 1) {
     state.clocks[moveCasterTurn] += state.timeIncrement * 1000;
   }
 
   // Start clock after first move
-  if (!state.unlimitedTime && state.chess.history().length >= 1) {
+  if (!state.unlimitedTime && plyNum >= 1) {
     startClockIfNeeded();
   }
 
   state.selectedSquare = null;
   state.legalMoves = [];
   state.lastMove = { from, to };
+  cancelPerkTargeting(false);
+
+  // --- Mods post-move resolution ---
+  let extraTurnGranted = false;
+  if (modsOn) {
+    const ms = state.modState;
+    const isCap = !!(moveObj.captured || moveObj.flags.includes('e'));
+
+    // Clear freezes that belonged to the side that just moved
+    Object.keys(ms.freezes).forEach((sq) => {
+      if (ms.freezes[sq] === moveCasterTurn) delete ms.freezes[sq];
+    });
+    // Move shield/freeze tracking if the piece moved
+    if (ms.shields[from]) {
+      ms.shields[to] = ms.shields[from];
+      delete ms.shields[from];
+    }
+
+    // Time Chaos: +5s on capture
+    if (ms.mods.timeChaos && isCap && !state.unlimitedTime) {
+      state.clocks[moveCasterTurn] += 5000;
+    }
+
+    // Atomic Captures
+    if (ms.mods.atomic && isCap) {
+      const blasted = window.ChessMods.executeAtomicExplosion(state.chess, ms, to);
+      if (blasted.length > 0) {
+        state.moveLog.push({ color: moveCasterTurn, san: `💥×${blasted.length}`, special: true });
+      }
+    }
+
+    // Portal Squares
+    if (ms.mods.portals && state.chess.get(to)) {
+      const exitSq = window.ChessMods.applyPortalIfTriggered(state.chess, ms, to);
+      if (exitSq) {
+        state.lastMove = { from, to: exitSq };
+        if (ms.shields[to]) {
+          ms.shields[exitSq] = ms.shields[to];
+          delete ms.shields[to];
+        }
+        state.moveLog.push({ color: moveCasterTurn, san: `🌀→${exitSq}`, special: true });
+      }
+    }
+
+    // Double Move: 1st move cannot give check
+    if (ms.doubleMoveActive) {
+      ms.doubleMoveActive = false;
+      if (!state.chess.in_check() && !state.chess.game_over()) {
+        const flippedFen = window.ChessMods.flipFenTurn(state.chess.fen(), moveCasterTurn);
+        if (state.chess.load(flippedFen)) {
+          extraTurnGranted = true;
+          state.moveLog.push({ color: moveCasterTurn, san: '⚡ 2nd Move', special: true });
+        }
+      }
+    }
+
+    // Now resolve turn start for the side whose turn it is next
+    const nextTurn = state.chess.turn();
+    if (!extraTurnGranted) {
+      ms.perkUsedThisTurn = false;
+      // Clear shields protecting `nextTurn` (expired after 1 enemy turn)
+      Object.keys(ms.shields).forEach((sq) => {
+        if (ms.shields[sq] === nextTurn) delete ms.shields[sq];
+      });
+
+      // King Shockwave: gain +1 banked charge whenever checked
+      if (ms.mods.kingShockwave && state.chess.in_check()) {
+        ms.shockwaves[nextTurn] = (ms.shockwaves[nextTurn] || 0) + 1;
+      }
+
+      // Time Chaos: -3s when put in check (keep >= 1000ms)
+      if (ms.mods.timeChaos && state.chess.in_check() && !state.unlimitedTime) {
+        state.clocks[nextTurn] = Math.max(1000, state.clocks[nextTurn] - 3000);
+      }
+    }
+  }
 
   // Auto-flip in local mode if enabled
   if (state.mode === 'local' && state.autoFlipLocal) {
@@ -1360,21 +1629,40 @@ function applyMoveOnBoard(from, to, promotion = 'q', isLocalAction = true) {
       from,
       to,
       promotion,
-      ply: state.chess.history().length,
+      ply: modsOn ? state.moveLog.length : state.chess.history().length,
       clocks: state.clocks
     });
   }
 
   renderBoard();
   updateUI();
-  checkGameOverConditions();
+  checkGameOverConditions(moveCasterTurn);
+
+  // Trigger Perk Draft if game still active and not extraMove
+  if (modsOn && state.gameActive && !extraTurnGranted) {
+    const bigCapture = moveObj.captured === 'q' || moveObj.captured === 'r';
+    maybeTriggerPerkDraft(moveCasterTurn, bigCapture);
+  }
 
   if (isBotMode() && state.gameActive && !state.chess.game_over() && state.chess.turn() !== state.myColor) {
     scheduleBotMove();
   }
 }
 
-function checkGameOverConditions() {
+function checkGameOverConditions(lastMoverColor = null) {
+  if (isModsEnabled() && state.modState.mods.koth && window.ChessMods) {
+    for (let i = 0; i < window.ChessMods.HILL_SQUARES.length; i++) {
+      const sq = window.ChessMods.HILL_SQUARES[i];
+      const p = state.chess.get(sq);
+      if (p && p.type === 'k') {
+        const winner = colorName(p.color);
+        const botResult = isBotMode() ? (p.color === state.myColor ? 'lost' : 'won') : null;
+        endGame('King of the Hill!', `${winner} King reached ${sq}!`, '⛰️', botResult);
+        return;
+      }
+    }
+  }
+
   if (!state.chess.game_over()) return;
 
   if (state.chess.in_checkmate()) {
@@ -1432,6 +1720,7 @@ function updateUI() {
   updateStatusCard();
   updateMoveHistory();
   renderClocks();
+  renderPerksBar();
 
   els.offerDrawBtn.disabled = !state.gameActive || isBotMode();
   els.resignBtn.disabled = !state.gameActive;
@@ -1573,20 +1862,56 @@ function updateStatusCard() {
   } else if (isBotMode()) {
     const bot = getActiveBotInfo();
     els.modeTag.textContent = `🤖 vs ${bot.name} (${bot.elo} ELO)`;
-    els.engineTag.textContent = window.StockfishEngine && window.StockfishEngine.isReady()
-      ? '⚡ Stockfish 19'
-      : '⚙️ Built-in Engine';
+    els.engineTag.textContent = isModsEnabled()
+      ? '⚙️ Mods JS AI'
+      : (window.StockfishEngine && window.StockfishEngine.isReady() ? '⚡ Stockfish 19' : '⚙️ Built-in Engine');
     els.engineTag.classList.remove('hidden');
   } else {
     els.modeTag.textContent = '📱 Local Pass & Play';
     els.engineTag.classList.add('hidden');
   }
+  els.modsTag.classList.toggle('hidden', !isModsEnabled());
   els.timerTag.textContent = state.unlimitedTime
     ? '∞ Unlimited'
     : `⏱️ ${state.timeMinutes}+${state.timeIncrement}`;
 }
 
 function updateMoveHistory() {
+  if (isModsEnabled()) {
+    if (state.moveLog.length === 0) {
+      els.movesList.innerHTML = `<div class="moves-empty">No moves yet. Make a move to start!</div>`;
+      return;
+    }
+    els.movesList.innerHTML = '';
+    const normalMoves = [];
+    state.moveLog.forEach((entry) => {
+      if (entry.special) {
+        const noteRow = document.createElement('div');
+        noteRow.className = 'move-row';
+        noteRow.innerHTML = `<span class="move-num">★</span><span class="move-log-special">${colorName(entry.color)}: ${entry.san}</span><span></span>`;
+        els.movesList.appendChild(noteRow);
+      } else {
+        normalMoves.push(entry.san);
+        if (normalMoves.length % 2 === 1) {
+          const row = document.createElement('div');
+          row.className = 'move-row';
+          const moveNumber = Math.ceil(normalMoves.length / 2);
+          row.innerHTML = `<span class="move-num">${moveNumber}.</span><span class="move-san">${entry.san}</span><span class="move-san"></span>`;
+          els.movesList.appendChild(row);
+        } else {
+          const rows = els.movesList.querySelectorAll('.move-row');
+          const lastRow = rows[rows.length - 1];
+          if (lastRow) {
+            const spans = lastRow.querySelectorAll('.move-san');
+            if (spans[1]) spans[1].textContent = entry.san;
+          }
+        }
+      }
+    });
+    els.movesList.scrollTop = els.movesList.scrollHeight;
+    return;
+  }
+
   const history = state.chess.history();
   if (history.length === 0) {
     els.movesList.innerHTML = `<div class="moves-empty">No moves yet. Make a move to start!</div>`;
@@ -1661,7 +1986,21 @@ function scheduleBotMove() {
     }
 
     let chosenMove = null;
-    if (window.StockfishEngine) {
+    if (isModsEnabled() && window.ChessMods) {
+      const botColor = state.chess.turn();
+      const pre = window.ChessMods.botDecidePreMoveActions(state.chess, bot.elo, state.modState, botColor);
+      if (pre.useShockwave) {
+        activateKingShockwave(false, botColor);
+      }
+      if (pre.perkUse && state.gameActive && !state.chess.game_over()) {
+        executePerkEffect(botColor, pre.perkUse.perkId, pre.perkUse.payload, false);
+      }
+      if (sessionId !== state.botSessionId || !state.gameActive || state.chess.game_over()) {
+        state.botThinking = false;
+        return;
+      }
+      chosenMove = window.ChessMods.botChooseMoveForMods(state.chess, bot.elo, state.modState);
+    } else if (window.StockfishEngine) {
       const res = await window.StockfishEngine.findBestMoveAsync(fenSnapshot, bot.elo, clockCapMs);
       chosenMove = res ? res.move : null;
     } else if (window.ChessBotEngine) {
@@ -1690,6 +2029,355 @@ function scheduleBotMove() {
       applyMoveOnBoard(chosenMove.from, chosenMove.to, chosenMove.promotion || 'q', false);
     }
   }, delayMs);
+}
+
+// ==========================================
+// Perks & Mods Controller
+// ==========================================
+function isModsEnabled() {
+  return !!(state.modState && state.modState.enabled);
+}
+
+function buildModsConfigSnapshot() {
+  if (!state.modsLobbyEnabled || !window.ChessMods) {
+    return { enabled: false, mods: {} };
+  }
+  const mods = Object.assign({}, state.modsLobbySelection);
+  return {
+    enabled: true,
+    mods,
+    startFen: window.ChessMods.generateStartingFen(!!mods.chess960),
+    portals: mods.portals ? window.ChessMods.generatePortalPair() : []
+  };
+}
+
+function renderModsLobby() {
+  if (!window.ChessMods || !els.modsGrid) return;
+  els.modsGrid.innerHTML = '';
+  window.ChessMods.GLOBAL_MODS.forEach((mod) => {
+    const active = !!state.modsLobbySelection[mod.id];
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `mod-chip ${active ? 'active' : ''}`;
+    btn.innerHTML = `
+      <span class="mod-chip-icon">${mod.icon}</span>
+      <div class="mod-chip-body">
+        <span class="mod-chip-name">${mod.name}</span>
+        <span class="mod-chip-desc">${mod.desc}</span>
+      </div>
+    `;
+    btn.addEventListener('click', () => {
+      state.modsLobbySelection[mod.id] = !state.modsLobbySelection[mod.id];
+      btn.classList.toggle('active', state.modsLobbySelection[mod.id]);
+    });
+    els.modsGrid.appendChild(btn);
+  });
+}
+
+function serializeModSnapshot() {
+  if (!state.modState) return null;
+  return {
+    mods: state.modState.mods,
+    portals: state.modState.portals,
+    hands: state.modState.hands,
+    shockwaves: state.modState.shockwaves,
+    shields: state.modState.shields,
+    freezes: state.modState.freezes,
+    perkUsedThisTurn: state.modState.perkUsedThisTurn,
+    doubleMoveActive: state.modState.doubleMoveActive,
+    moveLog: state.moveLog
+  };
+}
+
+function applyModSnapshot(fen, snap, clocks) {
+  if (!snap || !window.ChessMods) return;
+  if (fen) state.chess.load(fen);
+  state.modState = window.ChessMods.createInitialMatchState({
+    enabled: true,
+    mods: snap.mods,
+    portals: snap.portals
+  });
+  state.modState.hands = snap.hands || { w: [], b: [] };
+  state.modState.shockwaves = snap.shockwaves || { w: 0, b: 0 };
+  state.modState.shields = snap.shields || {};
+  state.modState.freezes = snap.freezes || {};
+  state.modState.perkUsedThisTurn = !!snap.perkUsedThisTurn;
+  state.modState.doubleMoveActive = !!snap.doubleMoveActive;
+  if (Array.isArray(snap.moveLog)) state.moveLog = snap.moveLog;
+  if (clocks && !state.unlimitedTime) state.clocks = { w: clocks.w, b: clocks.b };
+  renderBoard();
+  updateUI();
+}
+
+function renderPerksBar() {
+  if (!isModsEnabled() || !window.ChessMods) {
+    els.perksBar.classList.add('hidden');
+    return;
+  }
+  els.perksBar.classList.remove('hidden');
+
+  const ms = state.modState;
+  const viewColor = (isOnlineMode() || isBotMode()) ? state.myColor : state.chess.turn();
+  const canAct = canPlayerMoveNow();
+
+  // King Shockwave button
+  if (ms.mods.kingShockwave) {
+    const charges = ms.shockwaves[viewColor] || 0;
+    els.shockwaveBtn.classList.remove('hidden');
+    els.shockwaveCount.textContent = String(charges);
+    els.shockwaveBtn.disabled = !canAct || charges <= 0;
+  } else {
+    els.shockwaveBtn.classList.add('hidden');
+  }
+
+  els.perksTurnHint.textContent = ms.perkUsedThisTurn ? '(used this turn)' : '(1 per turn)';
+
+  const hand = ms.hands[viewColor] || [];
+  els.perkHandSlots.innerHTML = '';
+  for (let i = 0; i < 2; i++) {
+    const pid = hand[i];
+    if (!pid || !window.ChessMods.PERK_CATALOG[pid]) {
+      const empty = document.createElement('div');
+      empty.className = 'perk-slot-empty';
+      empty.textContent = i === 0 && hand.length === 0 ? 'Earn perks every 3 turns or Rook/Queen capture' : 'Empty Perk Slot';
+      els.perkHandSlots.appendChild(empty);
+    } else {
+      const p = window.ChessMods.PERK_CATALOG[pid];
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'perk-card-btn';
+      btn.disabled = !canAct || ms.perkUsedThisTurn;
+      btn.innerHTML = `
+        <span class="perk-card-icon">${p.icon}</span>
+        <div class="perk-card-meta">
+          <span class="perk-card-name">${p.name}</span>
+          <span class="perk-card-desc">${p.desc}</span>
+        </div>
+      `;
+      btn.addEventListener('click', () => activatePerkFromHand(pid));
+      els.perkHandSlots.appendChild(btn);
+    }
+  }
+}
+
+function activatePerkFromHand(perkId) {
+  if (!isModsEnabled() || !canPlayerMoveNow() || state.modState.perkUsedThisTurn) return;
+  const p = window.ChessMods.PERK_CATALOG[perkId];
+  if (!p) return;
+  const color = state.chess.turn();
+
+  if (p.targeting === 'instant') {
+    executePerkEffect(color, perkId, {}, true);
+    return;
+  }
+
+  const validTargets = window.ChessMods.getPerkValidTargets(state.chess, state.modState, color, perkId, null);
+  if (validTargets.length === 0) {
+    flashButtonText(els.perksTurnHint, 'No valid targets!');
+    return;
+  }
+
+  state.selectedSquare = null;
+  state.legalMoves = [];
+  state.activePerkTargeting = { perkId, firstSq: null, validTargets };
+  els.perkTargetText.textContent = `${p.icon} ${p.name}: Select a highlighted square`;
+  els.perkTargetBanner.classList.remove('hidden');
+  renderBoard();
+}
+
+function cancelPerkTargeting(shouldRender = true) {
+  state.activePerkTargeting = null;
+  els.perkTargetBanner.classList.add('hidden');
+  if (shouldRender) renderBoard();
+}
+
+function handlePerkTargetClick(sqName) {
+  const tgt = state.activePerkTargeting;
+  if (!tgt) return;
+  if (!tgt.validTargets.includes(sqName)) {
+    cancelPerkTargeting();
+    return;
+  }
+
+  const color = state.chess.turn();
+  if ((tgt.perkId === 'swap' || tgt.perkId === 'recall') && !tgt.firstSq) {
+    const secondTargets = window.ChessMods.getPerkValidTargets(state.chess, state.modState, color, tgt.perkId, sqName);
+    if (secondTargets.length === 0) {
+      cancelPerkTargeting();
+      return;
+    }
+    tgt.firstSq = sqName;
+    tgt.validTargets = secondTargets;
+    els.perkTargetText.textContent = tgt.perkId === 'swap'
+      ? '🔄 Swap Places: Now select the 2nd piece'
+      : '🛸 Recall: Now select destination in your back 3 ranks';
+    renderBoard();
+    return;
+  }
+
+  const payload = tgt.firstSq ? { firstSq: tgt.firstSq, targetSq: sqName } : { targetSq: sqName };
+  const perkId = tgt.perkId;
+  cancelPerkTargeting(false);
+  executePerkEffect(color, perkId, payload, true);
+}
+
+function executePerkEffect(color, perkId, payload, isLocalAction) {
+  if (!isModsEnabled() || !window.ChessMods) return;
+  const ms = state.modState;
+  const hand = ms.hands[color] || [];
+  const idx = hand.indexOf(perkId);
+  if (idx !== -1) hand.splice(idx, 1);
+  ms.perkUsedThisTurn = true;
+
+  let logMsg = '';
+  if (perkId === 'doubleMove') {
+    ms.doubleMoveActive = true;
+    logMsg = '⚡ Double Move armed!';
+  } else if (perkId === 'timeSurge') {
+    if (!state.unlimitedTime) {
+      const opp = color === 'w' ? 'b' : 'w';
+      state.clocks[color] += 15000;
+      state.clocks[opp] = Math.max(1000, state.clocks[opp] - 10000);
+    }
+    logMsg = '⏱️ Time Surge (+15s / -10s)';
+  } else if (perkId === 'shield' && payload.targetSq) {
+    ms.shields[payload.targetSq] = color;
+    logMsg = `🛡️ Shielded ${payload.targetSq}`;
+  } else if (perkId === 'freeze' && payload.targetSq) {
+    const opp = color === 'w' ? 'b' : 'w';
+    ms.freezes[payload.targetSq] = opp;
+    logMsg = `❄️ Froze ${payload.targetSq}`;
+  } else if (perkId === 'knightMorph' && payload.targetSq) {
+    const r = parseInt(payload.targetSq[1], 10);
+    const upgradeType = ((color === 'w' && r >= 6) || (color === 'b' && r <= 3)) ? 'q' : 'n';
+    state.chess.remove(payload.targetSq);
+    state.chess.put({ type: upgradeType, color }, payload.targetSq);
+    logMsg = upgradeType === 'q' ? `👑 Morphed ${payload.targetSq}→Q` : `🐴 Morphed ${payload.targetSq}→N`;
+  } else if (perkId === 'swap' && payload.firstSq && payload.targetSq) {
+    const p1 = state.chess.get(payload.firstSq);
+    const p2 = state.chess.get(payload.targetSq);
+    if (p1 && p2) {
+      state.chess.remove(payload.firstSq);
+      state.chess.remove(payload.targetSq);
+      state.chess.put(p1, payload.targetSq);
+      state.chess.put(p2, payload.firstSq);
+      logMsg = `🔄 Swapped ${payload.firstSq}↔${payload.targetSq}`;
+    }
+  } else if (perkId === 'sniper' && payload.targetSq) {
+    state.chess.remove(payload.targetSq);
+    delete ms.shields[payload.targetSq];
+    delete ms.freezes[payload.targetSq];
+    logMsg = `🎯 Sniped ${payload.targetSq}`;
+  } else if (perkId === 'recall' && payload.firstSq && payload.targetSq) {
+    const p = state.chess.get(payload.firstSq);
+    if (p) {
+      state.chess.remove(payload.firstSq);
+      state.chess.put(p, payload.targetSq);
+      logMsg = `🛸 Recalled ${payload.firstSq}→${payload.targetSq}`;
+    }
+  }
+
+  if (logMsg) {
+    state.moveLog.push({ color, san: logMsg, special: true });
+    sfx.check();
+  }
+
+  if (isLocalAction && isOnlineMode()) {
+    sendPeerData({ type: 'mod-perk-use', color, perkId, payload });
+  }
+
+  renderBoard();
+  updateUI();
+  checkGameOverConditions(color);
+}
+
+function activateKingShockwave(isLocalAction, explicitColor = null) {
+  if (!isModsEnabled() || !window.ChessMods) return;
+  const color = explicitColor || state.chess.turn();
+  if (isLocalAction && !canPlayerMoveNow()) return;
+
+  const destroyed = window.ChessMods.executeKingShockwave(state.chess, state.modState, color);
+  state.moveLog.push({
+    color,
+    san: destroyed.length > 0 ? `⚡ Shockwave! (×${destroyed.length})` : '⚡ Shockwave!',
+    special: true
+  });
+  sfx.capture();
+
+  if (isLocalAction && isOnlineMode()) {
+    sendPeerData({ type: 'mod-shockwave', color });
+  }
+
+  renderBoard();
+  updateUI();
+  checkGameOverConditions(color);
+}
+
+function maybeTriggerPerkDraft(color, bigCapture) {
+  if (!isModsEnabled() || !window.ChessMods) return;
+  const ms = state.modState;
+  const hand = ms.hands[color] || [];
+  if (hand.length >= 2) return;
+
+  const normalMovesCount = state.moveLog.filter((m) => !m.special && m.color === color).length;
+  const periodicDraft = normalMovesCount > 0 && normalMovesCount % 3 === 0;
+  if (!periodicDraft && !bigCapture) return;
+
+  const choices = window.ChessMods.rollPerkChoices(state.chess, ms, color, state.unlimitedTime);
+  if (choices.length === 0) return;
+
+  // If Bot's draft, bot picks automatically
+  if (isBotMode() && color !== state.myColor) {
+    hand.push(choices[0]);
+    renderPerksBar();
+    return;
+  }
+
+  // In online mode, only the player controlling `color` drafts on their screen
+  if (isOnlineMode() && color !== state.myColor) return;
+
+  openPerkDraftModal(color, choices);
+}
+
+function openPerkDraftModal(color, choices) {
+  const ms = state.modState;
+  ms.pendingDraftFor = color;
+  ms.pendingDraftChoices = choices;
+  els.perkDraftTitle.textContent = `${colorName(color)}: Choose 1 Perk Card`;
+  els.perkChoicesGrid.innerHTML = '';
+
+  choices.forEach((pid) => {
+    const p = window.ChessMods.PERK_CATALOG[pid];
+    if (!p) return;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'perk-draft-choice';
+    btn.innerHTML = `
+      <span class="perk-choice-icon">${p.icon}</span>
+      <span class="perk-choice-name">${p.name}</span>
+      <span class="perk-choice-desc">${p.desc}</span>
+    `;
+    btn.addEventListener('click', () => finishPerkDraft(color, pid));
+    els.perkChoicesGrid.appendChild(btn);
+  });
+
+  els.perkDraftOverlay.classList.remove('hidden');
+}
+
+function finishPerkDraft(color, perkId) {
+  const ms = state.modState;
+  ms.pendingDraftFor = null;
+  ms.pendingDraftChoices = [];
+  if (ms.hands[color].length < 2) {
+    ms.hands[color].push(perkId);
+  }
+  els.perkDraftOverlay.classList.add('hidden');
+  sfx.move();
+
+  if (isOnlineMode()) {
+    sendPeerData({ type: 'mod-perk-draft', color, perkId });
+  }
+  updateUI();
 }
 
 // Boot the app

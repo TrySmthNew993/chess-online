@@ -59,6 +59,12 @@
           <div class="clock" id="topClock">10:00</div>
         </div>
 
+        <!-- Target Prompt Banner for Targeted Perks -->
+        <div id="perkTargetBanner" class="perk-target-banner hidden">
+          <span id="perkTargetText">Select a target square</span>
+          <button id="cancelPerkTargetBtn" class="btn btn-secondary btn-sm">Cancel</button>
+        </div>
+
         <!-- Chessboard Wrapper -->
         <div class="board-wrapper">
           <div id="chessboard" class="chessboard" aria-label="Chessboard"></div>
@@ -68,6 +74,17 @@
             <div class="promotion-card">
               <p class="promotion-title">Promote Pawn</p>
               <div class="promotion-options" id="promotionOptions"></div>
+            </div>
+          </div>
+
+          <!-- Perk Draft Overlay (Pick 1 of 3) -->
+          <div id="perkDraftOverlay" class="board-overlay hidden">
+            <div class="perk-draft-card">
+              <div class="perk-draft-header">
+                <span class="perk-draft-badge">⚡ PERK DRAFT</span>
+                <h3 id="perkDraftTitle">Choose 1 Perk Card</h3>
+              </div>
+              <div class="perk-choices-grid" id="perkChoicesGrid"></div>
             </div>
           </div>
 
@@ -101,6 +118,17 @@
           </div>
           <div class="clock" id="bottomClock">10:00</div>
         </div>
+
+        <!-- Perks & Powers Bar (Visible when Perks & Mods mode is active) -->
+        <div id="perksBar" class="perks-bar hidden">
+          <div class="perks-bar-header">
+            <span class="perks-bar-title">⚡ Your Perks <small id="perksTurnHint">(1 per turn)</small></span>
+            <button id="shockwaveBtn" class="btn btn-shockwave btn-sm hidden" disabled>
+              ⚡ Shockwave (<span id="shockwaveCount">0</span>)
+            </button>
+          </div>
+          <div class="perk-hand-slots" id="perkHandSlots"></div>
+        </div>
       </section>
 
       <!-- Info / Controls Sidebar -->
@@ -128,6 +156,7 @@
             <span class="meta-tag" id="modeTag">Local Pass & Play</span>
             <span class="meta-tag" id="timerTag">10+0 Rapid</span>
             <span class="meta-tag hidden" id="engineTag">⚡ Stockfish 19</span>
+            <span class="meta-tag hidden" id="modsTag">⚡ Perks & Mods</span>
           </div>
         </div>
 
@@ -370,6 +399,24 @@
               <span>Auto-flip board after each turn</span>
             </label>
           </div>
+
+          <!-- Perks & Mods Mode Toggle -->
+          <div id="perksModeSection" class="setup-section">
+            <label class="perks-toggle-card">
+              <div class="perks-toggle-info">
+                <span class="perks-toggle-title">⚡ Perks & Mods Mode</span>
+                <span class="perks-toggle-sub">Draft in-game power-ups & toggle custom match rules</span>
+              </div>
+              <input type="checkbox" id="perksModsToggle" class="perks-switch" />
+            </label>
+            <div id="modsPickerSection" class="mods-picker-section hidden">
+              <div class="mods-picker-header">
+                <span class="section-label">Global Match Mods</span>
+                <button type="button" id="toggleAllModsBtn" class="text-btn">Select All</button>
+              </div>
+              <div id="modsGrid" class="mods-grid"></div>
+            </div>
+          </div>
         </div>
 
         <div id="setupErrorMsg" class="error-msg hidden"></div>
@@ -383,6 +430,7 @@
   </div>
 
   <script src="engine.js"></script>
+  <script src="mods.js"></script>
   <script src="net.js"></script>
   <script src="app.js"></script>
 </body>
